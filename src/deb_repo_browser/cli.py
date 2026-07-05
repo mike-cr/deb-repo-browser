@@ -26,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--clean",
         action="store_true",
-        help="Remove previously generated files from the output directory first",
+        help="Remove contents of the output directory before generating",
     )
     return parser
 

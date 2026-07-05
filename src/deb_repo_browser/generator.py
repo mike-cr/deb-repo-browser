@@ -36,6 +36,8 @@ DISPLAY_FIELDS = [
     "Homepage",
 ]
 
+DEPENDENCY_FIELDS = {"Depends", "Pre-Depends", "Recommends", "Suggests", "Conflicts", "Breaks", "Provides"}
+
 
 @dataclass(frozen=True)
 class SiteConfig:
@@ -142,7 +144,7 @@ def generate_site(config: SiteConfig) -> GenerateResult:
     config = replace(config, title=resolve_site_title(repo_root, config.title))
     packages = read_repository(repo_root)
     if config.clean and output_dir.exists():
-        shutil.rmtree(output_dir)
+        clean_output_dir(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "packages").mkdir(exist_ok=True)
     packages = materialize_screenshot_assets(packages, repo_root, output_dir)
@@ -161,6 +163,14 @@ def generate_site(config: SiteConfig) -> GenerateResult:
         package_count=len(packages),
         suite_count=len({pkg.suite for pkg in packages}),
     )
+
+
+def clean_output_dir(output_dir: Path) -> None:
+    for child in output_dir.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
 
 
 def resolve_site_title(repo_root: Path, explicit_title: str | None) -> str:
@@ -1082,11 +1092,46 @@ def render_field_value(field: str, value: str) -> str:
         return escape(format_size_value(value, unit="kb"))
     if field == "Size":
         return escape(format_size_value(value, unit="bytes"))
-    if field in {"Depends", "Pre-Depends", "Recommends", "Suggests", "Conflicts", "Breaks", "Provides"}:
-        return escape(value).replace(", ", ",<wbr> ")
+    if field in DEPENDENCY_FIELDS:
+        return render_dependency_list(value)
     if "\n" in value:
         return "<br>".join(escape(line) for line in value.splitlines())
     return escape(value)
+
+
+def render_dependency_list(value: str) -> str:
+    dependencies = split_dependency_list(value)
+    if not dependencies:
+        return ""
+    items = "\n".join(f'<span class="dependency-token">{escape(dependency)}</span>' for dependency in dependencies)
+    return f'<span class="dependency-list">{items}</span>'
+
+
+def split_dependency_list(value: str) -> list[str]:
+    dependencies: list[str] = []
+    current: list[str] = []
+    depth = 0
+
+    for char in value:
+        if char == "(":
+            depth += 1
+        elif char == ")" and depth > 0:
+            depth -= 1
+
+        if char == "," and depth == 0:
+            dependency = "".join(current).strip()
+            if dependency:
+                dependencies.append(dependency)
+            current = []
+            continue
+
+        current.append(char)
+
+    dependency = "".join(current).strip()
+    if dependency:
+        dependencies.append(dependency)
+
+    return dependencies
 
 
 def format_size_value(value: str, unit: str) -> str:
@@ -1615,6 +1660,26 @@ select {
   font-size: 0.78rem;
   text-transform: uppercase;
   width: 170px;
+}
+
+.dependency-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dependency-token {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  background: var(--code-bg);
+  border-radius: 999px;
+  color: var(--ink);
+  font-size: 0.92rem;
+  line-height: 1.25;
+  padding: 4px 9px;
 }
 
 code {

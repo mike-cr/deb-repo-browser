@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from deb_repo_browser.generator import SiteConfig, generate_site, parse_packages_index
+from deb_repo_browser.generator import SiteConfig, generate_site, parse_packages_index, split_dependency_list
 
 
 SAMPLE_PACKAGES = """Package: hello
@@ -14,7 +14,7 @@ Version: 2.10-3
 Architecture: amd64
 Maintainer: Example Maintainer <maintainer@example.com>
 Installed-Size: 280
-Depends: libc6 (>= 2.34)
+Depends: libc6 (>= 2.34), python3:any (>= 3.11), default-a | alternative-b
 Filename: pool/main/h/hello/hello_2.10-3_amd64.deb
 Size: 56000
 SHA256: abc123
@@ -127,6 +127,12 @@ class PackagesParserTest(unittest.TestCase):
             "example package\nA longer description line.\n.\nAnother paragraph.",
         )
 
+    def test_split_dependency_list_ignores_commas_inside_constraints(self) -> None:
+        self.assertEqual(
+            split_dependency_list("libc6 (>= 2.34), python3:any (>= 3.11), default-a | alternative-b"),
+            ["libc6 (>= 2.34)", "python3:any (>= 3.11)", "default-a | alternative-b"],
+        )
+
 
 class GenerateSiteTest(unittest.TestCase):
     def test_generate_site_from_gzip_packages_index(self) -> None:
@@ -162,6 +168,9 @@ class GenerateSiteTest(unittest.TestCase):
             self.assertIn('href="../styles.css"', detail_html)
             self.assertIn("<td>280 KB</td>", detail_html)
             self.assertIn("<td>54.7 KB</td>", detail_html)
+            self.assertIn('class="dependency-list"', detail_html)
+            self.assertIn('<span class="dependency-token">libc6 (&gt;= 2.34)</span>', detail_html)
+            self.assertIn('<span class="dependency-token">default-a | alternative-b</span>', detail_html)
 
     def test_generate_site_uses_origin_from_reprepro_distributions_as_default_title(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -323,6 +332,27 @@ class GenerateSiteTest(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 generate_site(SiteConfig(repo_root=repo, output_dir=repo, clean=True))
+
+    def test_clean_removes_output_contents_without_removing_output_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            index = repo / "dists" / "bookworm" / "main" / "binary-amd64" / "Packages"
+            index.parent.mkdir(parents=True)
+            index.write_text(SAMPLE_PACKAGES, encoding="utf-8")
+
+            output = root / "site"
+            stale_dir = output / "old"
+            stale_dir.mkdir(parents=True)
+            (stale_dir / "stale.txt").write_text("stale", encoding="utf-8")
+            (output / "stale.html").write_text("stale", encoding="utf-8")
+
+            generate_site(SiteConfig(repo_root=repo, output_dir=output, clean=True))
+
+            self.assertTrue(output.exists())
+            self.assertFalse(stale_dir.exists())
+            self.assertFalse((output / "stale.html").exists())
+            self.assertTrue((output / "index.html").exists())
 
 
 if __name__ == "__main__":
