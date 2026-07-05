@@ -163,6 +163,45 @@ class GenerateSiteTest(unittest.TestCase):
             self.assertIn("<td>280 KB</td>", detail_html)
             self.assertIn("<td>54.7 KB</td>", detail_html)
 
+    def test_generate_site_uses_origin_from_reprepro_distributions_as_default_title(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            index = repo / "dists" / "bookworm" / "main" / "binary-amd64" / "Packages"
+            distributions = repo / "conf" / "distributions"
+            index.parent.mkdir(parents=True)
+            distributions.parent.mkdir(parents=True)
+            index.write_text(SAMPLE_PACKAGES, encoding="utf-8")
+            distributions.write_text(
+                "Origin: Example Origin\nCodename: bookworm\nComponents: main\nArchitectures: amd64\n",
+                encoding="utf-8",
+            )
+
+            output = root / "site"
+            generate_site(SiteConfig(repo_root=repo, output_dir=output))
+
+            index_html = (output / "index.html").read_text(encoding="utf-8")
+            self.assertIn("<title>Example Origin</title>", index_html)
+            self.assertIn("<h1>Example Origin</h1>", index_html)
+
+    def test_generate_site_explicit_title_overrides_distribution_origin(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            index = repo / "dists" / "bookworm" / "main" / "binary-amd64" / "Packages"
+            distributions = repo / "conf" / "distributions"
+            index.parent.mkdir(parents=True)
+            distributions.parent.mkdir(parents=True)
+            index.write_text(SAMPLE_PACKAGES, encoding="utf-8")
+            distributions.write_text("Origin: Example Origin\nCodename: bookworm\n", encoding="utf-8")
+
+            output = root / "site"
+            generate_site(SiteConfig(repo_root=repo, output_dir=output, title="Manual Title"))
+
+            index_html = (output / "index.html").read_text(encoding="utf-8")
+            self.assertIn("<title>Manual Title</title>", index_html)
+            self.assertIn("<h1>Manual Title</h1>", index_html)
+
     def test_generate_site_prefers_appstream_metadata_when_available(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

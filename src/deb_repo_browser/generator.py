@@ -41,7 +41,7 @@ DISPLAY_FIELDS = [
 class SiteConfig:
     repo_root: Path
     output_dir: Path
-    title: str = "Debian Repository"
+    title: str | None = None
     base_url: str = ""
     clean: bool = False
 
@@ -139,6 +139,7 @@ def generate_site(config: SiteConfig) -> GenerateResult:
     if config.clean and repo_root.is_relative_to(output_dir):
         raise ValueError("--clean would remove the repository being read; choose a separate output directory")
 
+    config = replace(config, title=resolve_site_title(repo_root, config.title))
     packages = read_repository(repo_root)
     if config.clean and output_dir.exists():
         shutil.rmtree(output_dir)
@@ -160,6 +161,30 @@ def generate_site(config: SiteConfig) -> GenerateResult:
         package_count=len(packages),
         suite_count=len({pkg.suite for pkg in packages}),
     )
+
+
+def resolve_site_title(repo_root: Path, explicit_title: str | None) -> str:
+    if explicit_title and explicit_title.strip():
+        return explicit_title.strip()
+    return read_distribution_origin(repo_root) or "Debian Repository"
+
+
+def read_distribution_origin(repo_root: Path) -> str:
+    distributions = repo_root / "conf" / "distributions"
+    if not distributions.exists() or not distributions.is_file():
+        return ""
+
+    try:
+        stanzas = parse_packages_index(distributions.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return ""
+
+    for stanza in stanzas:
+        origin = stanza.get("Origin", "").strip()
+        if origin:
+            return origin
+
+    return ""
 
 
 def materialize_screenshot_assets(

@@ -34,10 +34,11 @@ Useful options:
 
 ```bash
 deb-repo-browser /srv/reprepro/public /srv/www/repo-browser \
-  --title "Example APT Repository" \
   --base-url "https://apt.example.com/" \
   --clean
 ```
+
+By default, the site title is read from the first `Origin:` field in `conf/distributions`. Use `--title` to override it.
 
 `--base-url` should point at the public APT repository root. When provided, package detail pages link directly to `.deb` files from each package's `Filename` field.
 
@@ -52,7 +53,7 @@ python -m http.server 8000 --directory /path/to/output
 This repository includes a minimal fixture you can use immediately:
 
 ```bash
-PYTHONPATH=src python -m deb_repo_browser examples/repo /tmp/deb-repo-browser-site --title "Example Repo" --clean
+PYTHONPATH=src python -m deb_repo_browser examples/repo /tmp/deb-repo-browser-site --clean
 python -m http.server 8000 --directory /tmp/deb-repo-browser-site
 ```
 

@@ -1,0 +1,6 @@
+Origin: Example Repo
+Label: Example Repo
+Codename: bookworm
+Architectures: amd64
+Components: main
+Description: Example repository for deb-repo-browser

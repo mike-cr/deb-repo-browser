@@ -13,7 +13,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("repo", type=Path, help="Path to the Debian repository root")
     parser.add_argument("output", type=Path, help="Directory where the static site is written")
-    parser.add_argument("--title", default="Debian Repository", help="Site title")
+    parser.add_argument(
+        "--title",
+        default=None,
+        help="Site title. Defaults to the first Origin field in conf/distributions.",
+    )
     parser.add_argument(
         "--base-url",
         default="",
