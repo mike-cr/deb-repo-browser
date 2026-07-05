@@ -3,10 +3,13 @@ from __future__ import annotations
 import gzip
 import hashlib
 import html
+import io
 import json
 import lzma
 import re
 import shutil
+import subprocess
+import tarfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -215,6 +218,7 @@ def read_repository(repo_root: Path) -> list[PackageEntry]:
     entries: list[PackageEntry] = []
     seen_slugs: set[str] = set()
     app_metadata_by_package = read_app_metadata(repo_root)
+    deb_metadata_cache: dict[Path, AppMetadata | None] = {}
 
     for index_path, match in discover_package_indexes(repo_root):
         suite = match.group("suite")
@@ -224,6 +228,10 @@ def read_repository(repo_root: Path) -> list[PackageEntry]:
             stanza.setdefault("Suite", suite)
             stanza.setdefault("Component", component)
             stanza.setdefault("Architecture", architecture)
+            app_metadata = app_metadata_by_package.get(stanza.get("Package", ""))
+            deb_metadata = read_deb_app_metadata_for_stanza(repo_root, stanza, deb_metadata_cache)
+            if deb_metadata is not None:
+                app_metadata = merge_app_metadata(app_metadata, deb_metadata)
             slug = unique_slug(stanza, suite, component, architecture, seen_slugs)
             entries.append(
                 PackageEntry(
@@ -233,7 +241,7 @@ def read_repository(repo_root: Path) -> list[PackageEntry]:
                     architecture=architecture,
                     source_index=index_path,
                     slug=slug,
-                    app_metadata=app_metadata_by_package.get(stanza.get("Package", "")),
+                    app_metadata=app_metadata,
                 )
             )
 
@@ -271,6 +279,120 @@ def read_app_metadata(repo_root: Path) -> dict[str, AppMetadata]:
             metadata_by_package[package_name] = merge_app_metadata(metadata_by_package.get(package_name), app_metadata)
 
     return metadata_by_package
+
+
+def read_deb_app_metadata_for_stanza(
+    repo_root: Path,
+    stanza: dict[str, str],
+    cache: dict[Path, AppMetadata | None],
+) -> AppMetadata | None:
+    filename = stanza.get("Filename", "")
+    if not filename:
+        return None
+
+    deb_path = (repo_root / filename).resolve()
+    if deb_path in cache:
+        return cache[deb_path]
+
+    metadata = read_deb_app_metadata(deb_path)
+    cache[deb_path] = metadata
+    return metadata
+
+
+def read_deb_app_metadata(deb_path: Path) -> AppMetadata | None:
+    if not deb_path.exists() or not deb_path.is_file():
+        return None
+
+    metadata: AppMetadata | None = None
+    for member_name, member_data in iter_deb_data_members(deb_path):
+        normalized = member_name.removeprefix("./")
+        if not (
+            normalized.startswith("usr/share/metainfo/")
+            or normalized.startswith("usr/share/appdata/")
+        ):
+            continue
+        if not normalized.endswith(".xml"):
+            continue
+
+        text = member_data.decode("utf-8", errors="replace")
+        for app_metadata in parse_appstream_xml_components(text):
+            if app_metadata_has_content(app_metadata):
+                metadata = merge_app_metadata(metadata, app_metadata)
+
+    return metadata
+
+
+def iter_deb_data_members(deb_path: Path) -> list[tuple[str, bytes]]:
+    data_member = read_deb_data_tar_member(deb_path)
+    if data_member is None:
+        return []
+
+    name, data = data_member
+    if name.endswith(".tar.zst"):
+        return iter_deb_data_members_with_dpkg(deb_path)
+
+    try:
+        return read_tar_members(data)
+    except (tarfile.TarError, OSError, lzma.LZMAError):
+        return iter_deb_data_members_with_dpkg(deb_path)
+
+
+def read_deb_data_tar_member(deb_path: Path) -> tuple[str, bytes] | None:
+    try:
+        data = deb_path.read_bytes()
+    except OSError:
+        return None
+
+    if not data.startswith(b"!<arch>\n"):
+        return None
+
+    offset = 8
+    while offset + 60 <= len(data):
+        header = data[offset : offset + 60]
+        offset += 60
+        name = header[:16].decode("utf-8", errors="replace").strip().rstrip("/")
+        size_text = header[48:58].decode("ascii", errors="replace").strip()
+        try:
+            size = int(size_text)
+        except ValueError:
+            return None
+
+        member_data = data[offset : offset + size]
+        offset += size + (size % 2)
+        if name.startswith("data.tar"):
+            return name, member_data
+
+    return None
+
+
+def read_tar_members(data: bytes) -> list[tuple[str, bytes]]:
+    members: list[tuple[str, bytes]] = []
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
+        for member in archive.getmembers():
+            if not member.isfile():
+                continue
+            fileobj = archive.extractfile(member)
+            if fileobj is None:
+                continue
+            members.append((member.name, fileobj.read()))
+    return members
+
+
+def iter_deb_data_members_with_dpkg(deb_path: Path) -> list[tuple[str, bytes]]:
+    try:
+        process = subprocess.run(
+            ["dpkg-deb", "--fsys-tarfile", str(deb_path)],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return []
+
+    try:
+        return read_tar_members(process.stdout)
+    except (tarfile.TarError, OSError):
+        return []
 
 
 def merge_app_metadata(existing: AppMetadata | None, new: AppMetadata) -> AppMetadata:
@@ -327,13 +449,7 @@ def read_index_text(path: Path) -> str:
 def parse_appstream_xml(text: str) -> dict[str, AppMetadata]:
     metadata: dict[str, AppMetadata] = {}
 
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError:
-        return metadata
-
-    components = [root] if local_name(root.tag) == "component" else root.findall(".//{*}component")
-    for component in components:
+    for component in parse_appstream_xml_elements(text):
         package_names = component_package_names(component)
         app_metadata = component_app_metadata(component)
         if not package_names or not app_metadata_has_content(app_metadata):
@@ -342,6 +458,23 @@ def parse_appstream_xml(text: str) -> dict[str, AppMetadata]:
             metadata[package_name] = merge_app_metadata(metadata.get(package_name), app_metadata)
 
     return metadata
+
+
+def parse_appstream_xml_components(text: str) -> list[AppMetadata]:
+    return [
+        component_app_metadata(component)
+        for component in parse_appstream_xml_elements(text)
+    ]
+
+
+def parse_appstream_xml_elements(text: str) -> list[ET.Element]:
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return []
+
+    return [root] if local_name(root.tag) == "component" else root.findall(".//{*}component")
+
 
 
 def component_app_metadata(component: ET.Element) -> AppMetadata:

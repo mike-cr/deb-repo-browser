@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,6 +74,46 @@ Screenshots:
       width: 1024
       height: 768
 """
+
+
+def build_deb_with_metainfo(path: Path, metainfo: str) -> None:
+    control_tar = build_tar_gz({"./control": b"Package: hello\nVersion: 2.10-3\nArchitecture: amd64\n"})
+    data_tar = build_tar_gz(
+        {
+            "./usr/share/metainfo/org.gnu.Hello.metainfo.xml": metainfo.encode("utf-8"),
+        }
+    )
+    path.parent.mkdir(parents=True)
+    path.write_bytes(
+        b"!<arch>\n"
+        + ar_member("debian-binary", b"2.0\n")
+        + ar_member("control.tar.gz", control_tar)
+        + ar_member("data.tar.gz", data_tar)
+    )
+
+
+def build_tar_gz(files: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def ar_member(name: str, data: bytes) -> bytes:
+    encoded_name = f"{name}/".encode("ascii")
+    header = (
+        encoded_name.ljust(16, b" ")
+        + b"0".ljust(12, b" ")
+        + b"0".ljust(6, b" ")
+        + b"0".ljust(6, b" ")
+        + b"100644".ljust(8, b" ")
+        + str(len(data)).encode("ascii").ljust(10, b" ")
+        + b"`\n"
+    )
+    return header + data + (b"\n" if len(data) % 2 else b"")
 
 
 class PackagesParserTest(unittest.TestCase):
@@ -192,6 +234,30 @@ class GenerateSiteTest(unittest.TestCase):
             )
             self.assertIn("assets/screenshots/hello-", data_json)
             self.assertIn("../assets/screenshots/hello-", detail_html)
+
+    def test_generate_site_reads_appstream_metadata_from_deb(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            index = repo / "dists" / "bookworm" / "main" / "binary-amd64" / "Packages"
+            deb = repo / "pool" / "main" / "h" / "hello" / "hello_2.10-3_amd64.deb"
+            index.parent.mkdir(parents=True)
+            index.write_text(SAMPLE_PACKAGES, encoding="utf-8")
+            build_deb_with_metainfo(deb, SAMPLE_APPSTREAM)
+
+            output = root / "site"
+            generate_site(SiteConfig(repo_root=repo, output_dir=output))
+
+            index_html = (output / "index.html").read_text(encoding="utf-8")
+            data_json = (output / "packages.json").read_text(encoding="utf-8")
+            detail_html = (output / "packages" / "hello-2.10-3-bookworm-main-amd64.html").read_text(
+                encoding="utf-8"
+            )
+
+            self.assertIn("Hello App", index_html)
+            self.assertIn("Friendly graphical greeting", data_json)
+            self.assertIn("This AppStream description should be preferred", detail_html)
+            self.assertIn("screenshot-trigger", detail_html)
 
     def test_generate_site_prefers_uncompressed_index_over_duplicate_compressed_copy(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
