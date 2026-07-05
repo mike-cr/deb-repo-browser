@@ -1,0 +1,29 @@
+---
+Type: desktop-application
+ID: io.github.mike_cr.Pauper.desktop
+Package: pauper
+Name:
+  C: Pauper
+Summary:
+  C: Phone-friendly Piper text-to-speech manager
+Description:
+  C: Pauper manages local Piper voices, speaker selection, and daemon memory behavior from a touch-friendly interface.
+Url:
+  homepage: https://github.com/mike-cr/pauper
+Screenshots:
+  - default: true
+    caption: Downloaded voice manager
+    source-image:
+      url: appstream/screenshots/pauper-downloaded-screenshot.png
+      width: 720
+      height: 1600
+  - caption: Settings screen
+    source-image:
+      url: appstream/screenshots/pauper-settings-screenshot.png
+      width: 720
+      height: 1600
+  - caption: About screen
+    source-image:
+      url: appstream/screenshots/pauper-about-screenshot.png
+      width: 720
+      height: 1600

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "deb-repo-browser"
+version = "0.1.0"
+description = "Static HTML browser generator for reprepro-style Debian repositories"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "deb-repo-browser contributors" }]
+keywords = ["debian", "apt", "reprepro", "static-site"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Internet :: WWW/HTTP :: Site Management",
+  "Topic :: System :: Archiving :: Packaging",
+]
+
+[project.scripts]
+deb-repo-browser = "deb_repo_browser.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/deb_repo_browser"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

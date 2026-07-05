@@ -1,0 +1,27 @@
+Package: pauper
+Version: 0.1.9
+Architecture: amd64
+Maintainer: Example Maintainer <maintainer@example.com>
+Installed-Size: 11820
+Depends: libc6 (>= 2.34), libgtk-4-1
+Filename: pool/main/p/pauper/pauper_0.1.9_amd64.deb
+Size: 842000
+SHA256: abc123
+Section: sound
+Priority: optional
+Homepage: https://github.com/mike-cr/pauper
+Description: resident Piper text-to-speech service
+ A phone-friendly manager for downloading voices, choosing speakers,
+ and controlling daemon memory behavior.
+ .
+ This fixture mirrors the shape of a reprepro-generated Packages file.
+
+Package: repo-tool
+Version: 1.2.3
+Architecture: amd64
+Maintainer: Tools Team <tools@example.com>
+Filename: pool/main/r/repo-tool/repo-tool_1.2.3_amd64.deb
+Section: admin
+Priority: optional
+Description: repository helper tool
+ Utility package for repository maintenance workflows.

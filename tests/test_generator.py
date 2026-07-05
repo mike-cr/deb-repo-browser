@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from deb_repo_browser.generator import SiteConfig, generate_site, parse_packages_index
+
+
+SAMPLE_PACKAGES = """Package: hello
+Version: 2.10-3
+Architecture: amd64
+Maintainer: Example Maintainer <maintainer@example.com>
+Installed-Size: 280
+Depends: libc6 (>= 2.34)
+Filename: pool/main/h/hello/hello_2.10-3_amd64.deb
+Size: 56000
+SHA256: abc123
+Section: devel
+Priority: optional
+Description: example package
+ A longer description line.
+ .
+ Another paragraph.
+
+Package: repo-tool
+Version: 1.2.3
+Architecture: all
+Maintainer: Tools Team <tools@example.com>
+Filename: pool/main/r/repo-tool/repo-tool_1.2.3_all.deb
+Section: admin
+Description: repository helper
+"""
+
+SAMPLE_APPSTREAM = """<?xml version="1.0" encoding="UTF-8"?>
+<components version="0.14">
+  <component type="desktop-application">
+    <id>org.gnu.Hello.desktop</id>
+    <pkgname>hello</pkgname>
+    <name>Hello App</name>
+    <summary>Friendly graphical greeting</summary>
+    <description>
+      <p>This AppStream description should be preferred over the package description.</p>
+      <p>It can include multiple paragraphs.</p>
+    </description>
+    <url type="homepage">https://apps.example.test/hello</url>
+    <screenshots>
+      <screenshot type="default">
+        <caption>Main window</caption>
+        <image type="source" width="1280" height="720">https://screenshots.example.test/hello.png</image>
+      </screenshot>
+    </screenshots>
+  </component>
+</components>
+"""
+
+SAMPLE_DEP11 = """---
+Type: desktop-application
+ID: org.example.RepoTool.desktop
+Package: repo-tool
+Name:
+  C: Repo Tool
+Summary:
+  C: Manage repository metadata
+Url:
+  homepage: https://apps.example.test/repo-tool
+Screenshots:
+  - default: true
+    caption: Main view
+    source-image:
+      url: https://screenshots.example.test/repo-tool.png
+      width: 1024
+      height: 768
+"""
+
+
+class PackagesParserTest(unittest.TestCase):
+    def test_parse_packages_index_handles_continuations(self) -> None:
+        packages = parse_packages_index(SAMPLE_PACKAGES)
+
+        self.assertEqual(len(packages), 2)
+        self.assertEqual(packages[0]["Package"], "hello")
+        self.assertEqual(
+            packages[0]["Description"],
+            "example package\nA longer description line.\n.\nAnother paragraph.",
+        )
+
+
+class GenerateSiteTest(unittest.TestCase):
+    def test_generate_site_from_gzip_packages_index(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            index = root / "repo" / "dists" / "bookworm" / "main" / "binary-amd64" / "Packages.gz"
+            index.parent.mkdir(parents=True)
+            import gzip
+
+            with gzip.open(index, "wt", encoding="utf-8") as file:
+                file.write(SAMPLE_PACKAGES)
+
+            output = root / "site"
+            result = generate_site(
+                SiteConfig(
+                    repo_root=root / "repo",
+                    output_dir=output,
+                    title="Example Repo",
+                    base_url="https://apt.example.test",
+                )
+            )
+
+            self.assertEqual(result.package_count, 2)
+            index_html = (output / "index.html").read_text(encoding="utf-8")
+            data_json = (output / "packages.json").read_text(encoding="utf-8")
+
+            self.assertIn("Example Repo", index_html)
+            self.assertIn("hello", index_html)
+            self.assertIn("https://apt.example.test/pool/main/h/hello/hello_2.10-3_amd64.deb", data_json)
+            detail_html = (output / "packages" / "hello-2.10-3-bookworm-main-amd64.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('href="../styles.css"', detail_html)
+            self.assertIn("<td>280 KB</td>", detail_html)
+            self.assertIn("<td>54.7 KB</td>", detail_html)
+
+    def test_generate_site_prefers_appstream_metadata_when_available(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            index = repo / "dists" / "bookworm" / "main" / "binary-amd64" / "Packages"
+            metadata = repo / "dists" / "bookworm" / "main" / "appstream" / "components.xml"
+            dep11 = repo / "dists" / "bookworm" / "main" / "dep11" / "Components-amd64.yml"
+            index.parent.mkdir(parents=True)
+            metadata.parent.mkdir(parents=True)
+            dep11.parent.mkdir(parents=True)
+            index.write_text(SAMPLE_PACKAGES, encoding="utf-8")
+            metadata.write_text(SAMPLE_APPSTREAM, encoding="utf-8")
+            dep11.write_text(SAMPLE_DEP11, encoding="utf-8")
+
+            output = root / "site"
+            generate_site(SiteConfig(repo_root=repo, output_dir=output))
+
+            index_html = (output / "index.html").read_text(encoding="utf-8")
+            data_json = (output / "packages.json").read_text(encoding="utf-8")
+            hello_html = (output / "packages" / "hello-2.10-3-bookworm-main-amd64.html").read_text(
+                encoding="utf-8"
+            )
+            repo_tool_html = (output / "packages" / "repo-tool-1.2.3-bookworm-main-amd64.html").read_text(
+                encoding="utf-8"
+            )
+
+            self.assertIn("Hello App", index_html)
+            self.assertIn("Friendly graphical greeting", data_json)
+            self.assertIn("https://screenshots.example.test/hello.png", data_json)
+            self.assertIn("This AppStream description should be preferred", hello_html)
+            self.assertIn("https://apps.example.test/hello", hello_html)
+            self.assertIn("org.gnu.Hello.desktop", hello_html)
+            self.assertIn("screenshot-trigger", hello_html)
+            self.assertIn('data-width="1280"', hello_html)
+            self.assertIn('data-height="720"', hello_html)
+            self.assertIn("gallery-modal", hello_html)
+            self.assertIn("../gallery.js", hello_html)
+            self.assertIn("Repo Tool", repo_tool_html)
+            self.assertIn("https://screenshots.example.test/repo-tool.png", data_json)
+
+    def test_generate_site_copies_local_screenshot_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            index = repo / "dists" / "bookworm" / "main" / "binary-amd64" / "Packages"
+            metadata = repo / "dists" / "bookworm" / "main" / "appstream" / "components.xml"
+            screenshot = repo / "appstream" / "screenshots" / "hello.png"
+            index.parent.mkdir(parents=True)
+            metadata.parent.mkdir(parents=True)
+            screenshot.parent.mkdir(parents=True)
+            index.write_text(SAMPLE_PACKAGES, encoding="utf-8")
+            screenshot.write_bytes(b"fake image content")
+            metadata.write_text(
+                SAMPLE_APPSTREAM.replace(
+                    "https://screenshots.example.test/hello.png",
+                    "appstream/screenshots/hello.png",
+                ),
+                encoding="utf-8",
+            )
+
+            output = root / "site"
+            generate_site(SiteConfig(repo_root=repo, output_dir=output))
+
+            copied = list((output / "assets" / "screenshots").glob("hello-*.png"))
+            self.assertEqual(len(copied), 1)
+            data_json = (output / "packages.json").read_text(encoding="utf-8")
+            detail_html = (output / "packages" / "hello-2.10-3-bookworm-main-amd64.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("assets/screenshots/hello-", data_json)
+            self.assertIn("../assets/screenshots/hello-", detail_html)
+
+    def test_generate_site_prefers_uncompressed_index_over_duplicate_compressed_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            index_dir = root / "repo" / "dists" / "bookworm" / "main" / "binary-amd64"
+            index_dir.mkdir(parents=True)
+            (index_dir / "Packages").write_text(SAMPLE_PACKAGES, encoding="utf-8")
+
+            import gzip
+
+            with gzip.open(index_dir / "Packages.gz", "wt", encoding="utf-8") as file:
+                file.write(SAMPLE_PACKAGES)
+
+            output = root / "site"
+            result = generate_site(SiteConfig(repo_root=root / "repo", output_dir=output))
+
+            self.assertEqual(result.package_count, 2)
+
+    def test_clean_refuses_to_remove_input_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            (repo / "dists").mkdir(parents=True)
+
+            with self.assertRaises(ValueError):
+                generate_site(SiteConfig(repo_root=repo, output_dir=repo, clean=True))
+
+
+if __name__ == "__main__":
+    unittest.main()
